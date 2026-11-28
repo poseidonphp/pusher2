@@ -836,7 +836,7 @@ func (ha *HorizontalAdapter) waitForResponse(request *HorizontalRequest) {
 						}
 					}
 				case CHANNEL_MEMBERS:
-					log.Logger().Warnf("Received CHANNEL_MEMBERS response: %v", response)
+					log.Logger().Debugf("Received CHANNEL_MEMBERS response: %v", response)
 					if response.Members != nil {
 						maps.Copy(finalResponse.Members, response.Members)
 					}
@@ -862,7 +862,7 @@ func (ha *HorizontalAdapter) waitForResponse(request *HorizontalRequest) {
 				// case TERMINATE_USER_CONNECTIONS:
 				// 	// no need to process this response, just return
 				case PRESENCE_CHANNELS_WITH_USERS_COUNT:
-					log.Logger().Warnf("Received PRESENCE_CHANNELS_WITH_USERS_COUNT response: %v", response)
+					log.Logger().Debugf("Received PRESENCE_CHANNELS_WITH_USERS_COUNT response: %v", response)
 					if response.ChannelsWithSocketsCount != nil {
 						for channel, count := range response.ChannelsWithSocketsCount {
 							if existingCount, exists := finalResponse.ChannelsWithSocketsCount[channel]; exists {
