@@ -2,6 +2,7 @@ package internal
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -260,7 +261,27 @@ func TestLoadWebServer(t *testing.T) {
 		assert.Equal(t, http.StatusOK, w.Code)
 		assert.Contains(t, w.Body.String(), "ok")
 	})
+
+	t.Run("HealthUnhealthyAdapter", func(t *testing.T) {
+		server := createTestServerForServe()
+		server.Adapter = &unhealthyAdapterForServe{MockAdapterForServe: &MockAdapterForServe{}}
+		httpServer := LoadWebServer(server)
+
+		w := httptest.NewRecorder()
+		req, _ := http.NewRequest("GET", "/health", nil)
+		httpServer.Handler.ServeHTTP(w, req)
+
+		assert.Equal(t, http.StatusServiceUnavailable, w.Code)
+		assert.Contains(t, w.Body.String(), "broker down")
+	})
 }
+
+// unhealthyAdapterForServe is an adapter whose broker is unreachable.
+type unhealthyAdapterForServe struct {
+	*MockAdapterForServe
+}
+
+func (u *unhealthyAdapterForServe) Healthy() error { return errors.New("broker down") }
 
 func TestValidateApp(t *testing.T) {
 	t.Run("ValidApp", func(t *testing.T) {

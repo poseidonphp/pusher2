@@ -419,6 +419,15 @@ func attemptGracefulShutdown(webServer *http.Server, metricsServer *http.Server,
 		close(socketsClosed)
 	})
 
+	// Leave the cluster once sockets are closed, so their member_removed
+	// events still reach the other nodes.
+	if server.Adapter != nil {
+		wg.Go(func() {
+			<-socketsClosed
+			server.Adapter.Disconnect()
+		})
+	}
+
 	// shut down cache manager
 	if server.CacheManager != nil {
 		wg.Go(func() {

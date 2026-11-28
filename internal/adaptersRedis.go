@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"pusher/internal/metrics"
 	"pusher/log"
@@ -134,6 +135,13 @@ func (ra *RedisAdapter) getNumSub() (int64, error) {
 func (ra *RedisAdapter) disconnect() {
 	ra.subClient.Quit(ra.ctx)
 	ra.pubClient.Quit(ra.ctx)
+}
+
+// Healthy reports whether this node can reach Redis.
+func (ra *RedisAdapter) Healthy() error {
+	ctx, cancel := context.WithTimeout(ra.ctx, 2*time.Second)
+	defer cancel()
+	return ra.pubClient.Ping(ctx).Err()
 }
 
 func (ra *RedisAdapter) psubscribe() {
