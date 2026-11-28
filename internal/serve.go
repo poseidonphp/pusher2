@@ -69,7 +69,16 @@ func newRouter(server *Server) *http.ServeMux {
 	})
 
 	// Health check endpoint
+	// Health check endpoint. A horizontal adapter that can't reach its
+	// broker makes the node unhealthy, so the load balancer stops sending
+	// it clients that would miss other nodes' events.
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
+		if h, ok := server.Adapter.(interface{ Healthy() error }); ok {
+			if err := h.Healthy(); err != nil {
+				writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "unhealthy", "error": err.Error()})
+				return
+			}
+		}
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
 

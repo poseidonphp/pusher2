@@ -222,3 +222,38 @@ func TestNatsAdapterSend(t *testing.T) {
 	err := adapter.Send(appID, "channel1", []byte("test message"))
 	assert.NoError(t, err)
 }
+
+// TestNatsAdapterDisconnectAnnouncesLeave proves a graceful Disconnect
+// drops the node from its peers at once, not after natsPresenceTTL.
+func TestNatsAdapterDisconnectAnnouncesLeave(t *testing.T) {
+	ns := setupTestNatsServer(t)
+
+	adapter1, err := NewNatsAdapter(context.Background(), connectTestNats(t, ns), "test-prefix", "int", &metrics.NoOpMetrics{})
+	require.NoError(t, err)
+	adapter2, err := NewNatsAdapter(context.Background(), connectTestNats(t, ns), "test-prefix", "int", &metrics.NoOpMetrics{})
+	require.NoError(t, err)
+
+	require.Eventually(t, func() bool {
+		c, _ := adapter1.getNumSub()
+		return c == 2
+	}, 5*time.Second, 50*time.Millisecond, "adapter1 should see adapter2")
+
+	adapter2.Disconnect()
+
+	require.Eventually(t, func() bool {
+		c, _ := adapter1.getNumSub()
+		return c == 1
+	}, natsPresenceInterval, 20*time.Millisecond, "adapter1 should drop adapter2 well before natsPresenceTTL")
+}
+
+func TestNatsAdapterHealthy(t *testing.T) {
+	ns := setupTestNatsServer(t)
+	conn := connectTestNats(t, ns)
+	adapter, err := NewNatsAdapter(context.Background(), conn, "test-prefix", "int", &metrics.NoOpMetrics{})
+	require.NoError(t, err)
+
+	assert.NoError(t, adapter.Healthy())
+
+	conn.Close()
+	assert.Error(t, adapter.Healthy())
+}

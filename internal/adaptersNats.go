@@ -101,6 +101,14 @@ func (na *NatsAdapter) presenceSubject() string {
 	return na.Channel + ".presence"
 }
 
+// leaveSubject is where a node announces a graceful shutdown, so peers
+// drop it at once instead of waiting natsPresenceTTL. Until then they
+// would still count it in getNumSub() and wait out the full request
+// timeout for a reply it will never send.
+func (na *NatsAdapter) leaveSubject() string {
+	return na.Channel + ".leave"
+}
+
 func (na *NatsAdapter) broadcastToChannel(channel string, data string) {
 	if err := na.conn.Publish(channel, []byte(data)); err != nil {
 		log.Logger().Errorf("Error publishing to nats subject %s: %v", channel, err)
@@ -145,6 +153,8 @@ func (na *NatsAdapter) onMessage(msg *nats.Msg) {
 		na.onResponse(msg.Subject, string(msg.Data))
 	case na.presenceSubject():
 		na.onPresence(string(msg.Data))
+	case na.leaveSubject():
+		na.onLeave(string(msg.Data))
 	case na.GetChannelName():
 		na.onBroadcast(string(msg.Data))
 	default:
@@ -180,6 +190,15 @@ func (na *NatsAdapter) onPresence(peerUuid string) {
 	}
 	na.peersMu.Lock()
 	na.peers[peerUuid] = time.Now()
+	na.peersMu.Unlock()
+}
+
+func (na *NatsAdapter) onLeave(peerUuid string) {
+	if peerUuid == "" || peerUuid == na.uuid {
+		return
+	}
+	na.peersMu.Lock()
+	delete(na.peers, peerUuid)
 	na.peersMu.Unlock()
 }
 
@@ -225,11 +244,28 @@ func (na *NatsAdapter) evictStalePeers(ctx context.Context) {
 	}
 }
 
-func (na *NatsAdapter) disconnect() {
+// Disconnect stops the heartbeat, tells peers this node is leaving, and
+// unsubscribes. The connection itself belongs to the NATS client, so it
+// stays open; Flush makes sure the leave message is sent before returning.
+func (na *NatsAdapter) Disconnect() {
 	if na.cancelBackground != nil {
 		na.cancelBackground()
+	}
+	if err := na.conn.Publish(na.leaveSubject(), []byte(na.uuid)); err != nil {
+		log.Logger().Errorf("Error publishing leave: %v", err)
+	} else if err := na.conn.FlushTimeout(2 * time.Second); err != nil {
+		log.Logger().Errorf("Error flushing leave: %v", err)
 	}
 	if na.sub != nil {
 		_ = na.sub.Unsubscribe()
 	}
+}
+
+// Healthy reports whether this node can reach NATS. Without it, the node
+// would keep accepting sockets that never receive other nodes' events.
+func (na *NatsAdapter) Healthy() error {
+	if !na.conn.IsConnected() {
+		return fmt.Errorf("nats connection is %s", na.conn.Status())
+	}
+	return nil
 }
