@@ -5,6 +5,15 @@ import (
 	"pusher/internal/payloads"
 )
 
+// ChannelCounts is the number of occupied channels of each type for one app
+// on this node. Presence channels are not counted as private.
+type ChannelCounts struct {
+	Total    int64
+	Presence int64
+	Private  int64
+	Public   int64
+}
+
 type MetricsInterface interface {
 	MarkNewConnection(appId constants.AppID)
 	MarkDisconnection(appId constants.AppID)
@@ -15,10 +24,7 @@ type MetricsInterface interface {
 	TrackHorizontalAdapterResolvedPromises(appId constants.AppID, resolved bool)
 	MarkHorizontalAdapterRequestSent(appId constants.AppID)
 	MarkHorizontalAdapterRequestReceived(appId constants.AppID)
-	SetChannelsTotal(count float64)
-	SetPresenceChannels(count float64)
-	SetPrivateChannels(count float64)
-	SetPublicChannels(count float64)
+	SetChannelCounts(appId constants.AppID, counts ChannelCounts)
 	MarkError(errorType string, appId constants.AppID)
 	GetMetricsAsPlainText() string
 	GetMetricsAsJson() []byte // this should return an instance of prometheus metrics (.Collector?)
@@ -64,19 +70,7 @@ func (n NoOpMetrics) MarkHorizontalAdapterRequestReceived(_ constants.AppID) {
 	return
 }
 
-func (n NoOpMetrics) SetChannelsTotal(_ float64) {
-	return
-}
-
-func (n NoOpMetrics) SetPresenceChannels(_ float64) {
-	return
-}
-
-func (n NoOpMetrics) SetPrivateChannels(_ float64) {
-	return
-}
-
-func (n NoOpMetrics) SetPublicChannels(_ float64) {
+func (n NoOpMetrics) SetChannelCounts(_ constants.AppID, _ ChannelCounts) {
 	return
 }
 

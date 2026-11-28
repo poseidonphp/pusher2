@@ -137,6 +137,36 @@ Currently supported drivers:
 * **redis** - Distributed cache for multi-node deployments
 
 
+## Metrics
+
+Two independent outputs. Both read the same Prometheus registry.
+
+| Flag | Env var | Default | Description |
+|------|---------|---------|-------------|
+| `--metrics-enabled` | `METRICS_ENABLED` | `false` | Serve Prometheus metrics at `http://<bind-address>:<metrics-port>/metrics` |
+| `--metrics-port` | `METRICS_PORT` | `6002` | Port for the Prometheus endpoint |
+| `--metrics-emf-enabled` | `METRICS_EMF_ENABLED` | `false` | Write one CloudWatch Embedded Metric Format (EMF) JSON line to stdout per minute |
+
+The Prometheus endpoint exposes connection, channel (per `app_id`), message, error, horizontal adapter and
+NATS round-trip metrics (all prefixed `socketrush_`), plus the standard `go_*` and `process_*` metrics.
+
+### AWS (ECS) with CloudWatch
+
+With `METRICS_EMF_ENABLED=true` and the `awslogs` log driver, CloudWatch Logs turns the EMF lines into
+metrics in the `SocketRush` namespace, with one dimension, `Environment` (the `app_env` value). No agent
+or sidecar is needed. Metrics: `Nodes`, `ActiveConnections`, `NewConnections`, `Disconnections`,
+`PublicChannels`, `PrivateChannels`, `PresenceChannels`, `WsMessagesSent`, `WsMessagesReceived`,
+`ApiMessages`, `Errors`, `NatsRttMs` and `HorizontalResolveMs`.
+
+Each node writes one data point per metric per minute, stamped with the start of the minute. So, with a
+1-minute period:
+* `Sum` gives the cluster total (e.g. `Sum` of `Nodes` is the number of running nodes).
+* `Maximum` gives the busiest node.
+* `Average` gives the mean per node.
+
+Channel counts are per node: a channel with subscribers on two nodes counts once on each.
+CPU and memory come from the free ECS `CPUUtilization` and `MemoryUtilization` service metrics.
+
 ## Running the Server
 ```bash
 # Basic run with defaults
@@ -161,7 +191,7 @@ socket-rush --app-id 123 --app-key my-key --app-secret my-secret
 - [ ] Batch webhooks
 - [ ] Tests - so far I have 0 tests
 - [ ] NATS support
-- [ ] Metrics support (prometheus)
+- [x] Metrics support (Prometheus, CloudWatch EMF)
 - [ ] Documentation
 - [ ] Examples
 - [ ] App Manager: Dynamo

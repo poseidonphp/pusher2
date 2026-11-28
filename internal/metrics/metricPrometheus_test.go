@@ -8,6 +8,7 @@ import (
 	"pusher/internal/payloads"
 
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -34,6 +35,7 @@ func TestNewPrometheusMetrics(t *testing.T) {
 
 		assert.NotNil(t, pm)
 		assert.Equal(t, labels, pm.GetLabels())
+		assert.Contains(t, pm.GetMetricsAsPlainText(), `environment="test"`)
 	})
 }
 
@@ -113,11 +115,15 @@ func TestPrometheusMetrics_HorizontalAdapterMetrics(t *testing.T) {
 func TestPrometheusMetrics_ChannelMetrics(t *testing.T) {
 	pm := createTestPrometheusMetrics()
 
-	t.Run("SetChannelCounts", func(t *testing.T) {
-		pm.SetChannelsTotal(100.0)
-		pm.SetPresenceChannels(10.0)
-		pm.SetPrivateChannels(30.0)
-		pm.SetPublicChannels(60.0)
+	t.Run("SetChannelCounts keeps apps separate", func(t *testing.T) {
+		pm.SetChannelCounts("app-1", ChannelCounts{Total: 100, Presence: 10, Private: 30, Public: 60})
+		pm.SetChannelCounts("app-2", ChannelCounts{Total: 3, Presence: 1, Private: 1, Public: 1})
+
+		assert.Equal(t, 100.0, testutil.ToFloat64(pm.channelsTotal.WithLabelValues("app-1")))
+		assert.Equal(t, 10.0, testutil.ToFloat64(pm.presenceChannels.WithLabelValues("app-1")))
+		assert.Equal(t, 30.0, testutil.ToFloat64(pm.privateChannels.WithLabelValues("app-1")))
+		assert.Equal(t, 60.0, testutil.ToFloat64(pm.publicChannels.WithLabelValues("app-1")))
+		assert.Equal(t, 3.0, testutil.ToFloat64(pm.channelsTotal.WithLabelValues("app-2")))
 	})
 }
 
@@ -153,8 +159,10 @@ func TestPrometheusMetrics_PerformanceMetrics(t *testing.T) {
 func TestPrometheusMetrics_ResourceMetrics(t *testing.T) {
 	pm := createTestPrometheusMetrics()
 
-	t.Run("UpdateResourceMetrics", func(t *testing.T) {
-		pm.UpdateResourceMetrics()
+	t.Run("Go and process collectors are registered", func(t *testing.T) {
+		text := pm.GetMetricsAsPlainText()
+		assert.Contains(t, text, "go_goroutines")
+		assert.Contains(t, text, "go_memstats_heap_alloc_bytes")
 	})
 }
 
@@ -202,7 +210,7 @@ func TestPrometheusMetrics_UtilityMethods(t *testing.T) {
 	t.Run("Clear", func(t *testing.T) {
 		// Set some values first
 		pm.SetActiveConnections(10.0)
-		pm.SetChannelsTotal(5.0)
+		pm.SetChannelCounts("app-1", ChannelCounts{Total: 5, Public: 5})
 
 		// Clear them
 		pm.Clear()
@@ -255,13 +263,13 @@ func TestPrometheusMetrics_EdgeCases(t *testing.T) {
 	t.Run("NegativeValues", func(t *testing.T) {
 		// Test that negative values are handled gracefully
 		pm.SetActiveConnections(-1.0)
-		pm.SetChannelsTotal(-5.0)
+		pm.SetChannelCounts("app-1", ChannelCounts{Total: -5})
 	})
 
 	t.Run("VeryLargeValues", func(t *testing.T) {
 		// Test with very large values
 		pm.SetActiveConnections(1e6)
-		pm.SetChannelsTotal(1e6)
+		pm.SetChannelCounts("app-1", ChannelCounts{Total: 1e6})
 	})
 }
 
