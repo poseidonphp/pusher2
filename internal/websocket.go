@@ -563,10 +563,9 @@ func (w *WebSocket) handleReadMessageError(err error) {
 	w.mutex.Unlock()
 
 	if peerClosed {
+		// A client leaving is normal: it is counted as a disconnection, not
+		// as an error.
 		w.tracef("Connection closed by client: %s", err.Error())
-		if w.server.MetricsManager != nil {
-			w.server.MetricsManager.MarkError("websocket_expected_closure", w.app.ID)
-		}
 		w.closeConnection(util.ErrCodeCloseExpected)
 		return
 	}

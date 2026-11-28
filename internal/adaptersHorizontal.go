@@ -701,7 +701,7 @@ func (ha *HorizontalAdapter) sendRequest(appId constants.AppID, requestType Hori
 	}
 	newRequest.msgCount = 1
 	if requestExtra != nil {
-		log.Logger().Errorf("Got request extra data: %v", requestExtra)
+		log.Logger().Debugf("Got request extra data: %v", requestExtra)
 		newRequest.numSub = requestExtra.numSub
 		newRequest.msgCount = requestExtra.msgCount
 		newRequest.sockets = requestExtra.sockets
@@ -778,7 +778,7 @@ func (ha *HorizontalAdapter) waitForResponse(request *HorizontalRequest) {
 	}
 
 	defer func() {
-		log.Logger().Warnf("Closing requestResolveChan for request ID: %s", request.requestID)
+		log.Logger().Debugf("Closing requestResolveChan for request ID: %s", request.requestID)
 		close(request.requestResolveChan)
 		request.requestResolveChan = nil
 	}()
@@ -788,8 +788,12 @@ func (ha *HorizontalAdapter) waitForResponse(request *HorizontalRequest) {
 	for {
 		select {
 		case <-time.After(time.Duration(ha.requestTimeout) * time.Second):
-			// timeout reached, close the channel and return the response
-			log.Logger().Tracef("Timeout reached for request ID: %s", request.requestID)
+			// timeout reached, close the channel and return the response.
+			// A warning: callers waited the full timeout, and the answer may
+			// be missing other nodes' data (a peer that just stopped, or a
+			// congested one).
+			log.Logger().Warnf("Cross-node request %s (type %d) timed out after %ds with %d of %d responses",
+				request.requestID, request.requestType, ha.requestTimeout, countOfMessages, request.numSub-1)
 			// Mark horizontal adapter failed promise in metrics
 			ha.metricsManager.TrackHorizontalAdapterResolvedPromises(request.appID, false)
 			request.requestResponseChan <- finalResponse
@@ -798,7 +802,7 @@ func (ha *HorizontalAdapter) waitForResponse(request *HorizontalRequest) {
 			log.Logger().Tracef("Received requestResolveChan message for request ID: %s", request.requestID)
 			countOfMessages++
 			if response != nil {
-				log.Logger().Warnf("Received response of request type: %d", request.requestType)
+				log.Logger().Debugf("Received response of request type: %d", request.requestType)
 				switch request.requestType {
 				case SOCKETS:
 					if response.Sockets != nil {
