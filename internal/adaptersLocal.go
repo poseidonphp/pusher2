@@ -74,26 +74,18 @@ func (l *LocalAdapter) updateChannelMetrics(appID constants.AppID) {
 	l.mutex.Lock()
 	//
 	// Calculate channel counts by type
-	totalChannelsCount := int64(len(channels))
-	presenceChannelsCount := int64(0)
-	privateChannelsCount := int64(0)
-	publicChannelsCount := int64(0)
-
+	counts := metrics.ChannelCounts{Total: int64(len(channels))}
 	for channelName := range channels {
 		if util.IsPresenceChannel(channelName) {
-			presenceChannelsCount++
+			counts.Presence++
 		} else if util.IsPrivateChannel(channelName) {
-			privateChannelsCount++
+			counts.Private++
 		} else {
-			publicChannelsCount++
+			counts.Public++
 		}
 	}
 
-	// Update metrics
-	l.metricsManager.SetChannelsTotal(float64(totalChannelsCount))
-	l.metricsManager.SetPresenceChannels(float64(presenceChannelsCount))
-	l.metricsManager.SetPrivateChannels(float64(privateChannelsCount))
-	l.metricsManager.SetPublicChannels(float64(publicChannelsCount))
+	l.metricsManager.SetChannelCounts(appID, counts)
 }
 
 func (l *LocalAdapter) Init() error {

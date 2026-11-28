@@ -3,7 +3,6 @@ package metrics
 import (
 	"bytes"
 	"encoding/json"
-	"runtime"
 	"sync"
 	"time"
 
@@ -11,6 +10,7 @@ import (
 	"pusher/internal/payloads"
 
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/common/expfmt"
 )
 
@@ -46,11 +46,14 @@ type PrometheusMetrics struct {
 	horizontalAdapterResolvedPromises prometheus.Counter
 	horizontalAdapterFailedPromises   prometheus.Counter
 
-	// Channel metrics
-	channelsTotal    prometheus.Gauge
-	presenceChannels prometheus.Gauge
-	privateChannels  prometheus.Gauge
-	publicChannels   prometheus.Gauge
+	// Channel metrics, labelled by app_id
+	channelsTotal    *prometheus.GaugeVec
+	presenceChannels *prometheus.GaugeVec
+	privateChannels  *prometheus.GaugeVec
+	publicChannels   *prometheus.GaugeVec
+
+	// NATS round-trip time to the server
+	natsRTT prometheus.Histogram
 
 	// Event metrics
 	eventsTotal     prometheus.Counter
@@ -65,15 +68,16 @@ type PrometheusMetrics struct {
 	responseTime prometheus.Histogram
 	requestSize  prometheus.Histogram
 	responseSize prometheus.Histogram
-
-	// Memory and resource metrics
-	memoryUsage     prometheus.Gauge
-	cpuUsage        prometheus.Gauge
-	goroutinesTotal prometheus.Gauge
 }
 
 // NewPrometheusMetrics creates a new PrometheusMetrics instance
 func NewPrometheusMetrics(namespace, subsystem string) *PrometheusMetrics {
+	return NewPrometheusMetricsWithLabels(namespace, subsystem, map[string]string{})
+}
+
+// NewPrometheusMetricsWithLabels creates a new PrometheusMetrics instance with
+// custom labels attached to every metric it owns.
+func NewPrometheusMetricsWithLabels(namespace, subsystem string, labels map[string]string) *PrometheusMetrics {
 	// Always use a custom registry to avoid duplicate registration issues
 	// This prevents conflicts when multiple instances are created in tests
 	registry := prometheus.NewRegistry()
@@ -81,7 +85,7 @@ func NewPrometheusMetrics(namespace, subsystem string) *PrometheusMetrics {
 	pm := &PrometheusMetrics{
 		namespace:     namespace,
 		subsystem:     subsystem,
-		labels:        make(map[string]string),
+		labels:        labels,
 		customMetrics: make(map[string]prometheus.Collector),
 		registry:      registry,
 	}
@@ -92,14 +96,12 @@ func NewPrometheusMetrics(namespace, subsystem string) *PrometheusMetrics {
 	return pm
 }
 
-// NewPrometheusMetricsWithLabels creates a new PrometheusMetrics instance with custom labels
-func NewPrometheusMetricsWithLabels(namespace, subsystem string, labels map[string]string) *PrometheusMetrics {
-	pm := NewPrometheusMetrics(namespace, subsystem)
-	pm.labels = labels
-	return pm
-}
-
 func (pm *PrometheusMetrics) initializeMetrics() {
+	// Standard runtime metrics: go_goroutines, go_memstats_*, process_cpu_seconds_total,
+	// process_resident_memory_bytes, etc.
+	pm.registry.MustRegister(collectors.NewGoCollector())
+	pm.registry.MustRegister(collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
+
 	// Connection metrics
 	pm.connectionsTotal = prometheus.NewCounter(prometheus.CounterOpts{
 		Namespace:   pm.namespace,
@@ -234,41 +236,51 @@ func (pm *PrometheusMetrics) initializeMetrics() {
 	pm.registry.MustRegister(pm.horizontalAdapterFailedPromises)
 
 	// Channel metrics
-	pm.channelsTotal = prometheus.NewGauge(prometheus.GaugeOpts{
+	pm.channelsTotal = prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Namespace:   pm.namespace,
 		Subsystem:   pm.subsystem,
 		Name:        "channels_total",
 		Help:        "Total number of channels",
 		ConstLabels: pm.labels,
-	})
+	}, []string{"app_id"})
 	pm.registry.MustRegister(pm.channelsTotal)
 
-	pm.presenceChannels = prometheus.NewGauge(prometheus.GaugeOpts{
+	pm.presenceChannels = prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Namespace:   pm.namespace,
 		Subsystem:   pm.subsystem,
 		Name:        "presence_channels_total",
 		Help:        "Total number of presence channels",
 		ConstLabels: pm.labels,
-	})
+	}, []string{"app_id"})
 	pm.registry.MustRegister(pm.presenceChannels)
 
-	pm.privateChannels = prometheus.NewGauge(prometheus.GaugeOpts{
+	pm.privateChannels = prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Namespace:   pm.namespace,
 		Subsystem:   pm.subsystem,
 		Name:        "private_channels_total",
 		Help:        "Total number of private channels",
 		ConstLabels: pm.labels,
-	})
+	}, []string{"app_id"})
 	pm.registry.MustRegister(pm.privateChannels)
 
-	pm.publicChannels = prometheus.NewGauge(prometheus.GaugeOpts{
+	pm.publicChannels = prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Namespace:   pm.namespace,
 		Subsystem:   pm.subsystem,
 		Name:        "public_channels_total",
 		Help:        "Total number of public channels",
 		ConstLabels: pm.labels,
-	})
+	}, []string{"app_id"})
 	pm.registry.MustRegister(pm.publicChannels)
+
+	pm.natsRTT = prometheus.NewHistogram(prometheus.HistogramOpts{
+		Namespace:   pm.namespace,
+		Subsystem:   pm.subsystem,
+		Name:        "nats_rtt_seconds",
+		Help:        "Round-trip time between this node and the NATS server in seconds",
+		Buckets:     []float64{.0005, .001, .0025, .005, .01, .025, .05, .1, .25, .5, 1},
+		ConstLabels: pm.labels,
+	})
+	pm.registry.MustRegister(pm.natsRTT)
 
 	// Event metrics
 	pm.eventsTotal = prometheus.NewCounter(prometheus.CounterOpts{
@@ -348,33 +360,6 @@ func (pm *PrometheusMetrics) initializeMetrics() {
 	})
 	pm.registry.MustRegister(pm.responseSize)
 
-	// Memory and resource metrics
-	pm.memoryUsage = prometheus.NewGauge(prometheus.GaugeOpts{
-		Namespace:   pm.namespace,
-		Subsystem:   pm.subsystem,
-		Name:        "memory_usage_bytes",
-		Help:        "Current memory usage in bytes",
-		ConstLabels: pm.labels,
-	})
-	pm.registry.MustRegister(pm.memoryUsage)
-
-	pm.cpuUsage = prometheus.NewGauge(prometheus.GaugeOpts{
-		Namespace:   pm.namespace,
-		Subsystem:   pm.subsystem,
-		Name:        "cpu_usage_percent",
-		Help:        "Current CPU usage percentage",
-		ConstLabels: pm.labels,
-	})
-	pm.registry.MustRegister(pm.cpuUsage)
-
-	pm.goroutinesTotal = prometheus.NewGauge(prometheus.GaugeOpts{
-		Namespace:   pm.namespace,
-		Subsystem:   pm.subsystem,
-		Name:        "goroutines_total",
-		Help:        "Current number of goroutines",
-		ConstLabels: pm.labels,
-	})
-	pm.registry.MustRegister(pm.goroutinesTotal)
 }
 
 func (pm *PrometheusMetrics) MarkNewConnection(appId constants.AppID) {
@@ -465,10 +450,10 @@ func (pm *PrometheusMetrics) Clear() {
 	// Note: Prometheus metrics are typically not cleared in production
 	// This is mainly for testing purposes
 	pm.activeConnections.Set(0)
-	pm.channelsTotal.Set(0)
-	pm.presenceChannels.Set(0)
-	pm.privateChannels.Set(0)
-	pm.publicChannels.Set(0)
+	pm.channelsTotal.Reset()
+	pm.presenceChannels.Reset()
+	pm.privateChannels.Reset()
+	pm.publicChannels.Reset()
 }
 
 // Additional helper methods for more granular control
@@ -478,24 +463,18 @@ func (pm *PrometheusMetrics) SetActiveConnections(count float64) {
 	pm.activeConnections.Set(count)
 }
 
-// SetChannelsTotal sets the total number of channels
-func (pm *PrometheusMetrics) SetChannelsTotal(count float64) {
-	pm.channelsTotal.Set(count)
+// SetChannelCounts sets the occupied channel counts for one app
+func (pm *PrometheusMetrics) SetChannelCounts(appId constants.AppID, counts ChannelCounts) {
+	app := string(appId)
+	pm.channelsTotal.WithLabelValues(app).Set(float64(counts.Total))
+	pm.presenceChannels.WithLabelValues(app).Set(float64(counts.Presence))
+	pm.privateChannels.WithLabelValues(app).Set(float64(counts.Private))
+	pm.publicChannels.WithLabelValues(app).Set(float64(counts.Public))
 }
 
-// SetPresenceChannels sets the number of presence channels
-func (pm *PrometheusMetrics) SetPresenceChannels(count float64) {
-	pm.presenceChannels.Set(count)
-}
-
-// SetPrivateChannels sets the number of private channels
-func (pm *PrometheusMetrics) SetPrivateChannels(count float64) {
-	pm.privateChannels.Set(count)
-}
-
-// SetPublicChannels sets the number of public channels
-func (pm *PrometheusMetrics) SetPublicChannels(count float64) {
-	pm.publicChannels.Set(count)
+// ObserveNatsRTT records one round-trip time measurement to the NATS server
+func (pm *PrometheusMetrics) ObserveNatsRTT(rtt time.Duration) {
+	pm.natsRTT.Observe(rtt.Seconds())
 }
 
 // MarkError increments error counters
@@ -517,13 +496,6 @@ func (pm *PrometheusMetrics) ObserveRequestSize(size int) {
 // ObserveResponseSize records response size
 func (pm *PrometheusMetrics) ObserveResponseSize(size int) {
 	pm.responseSize.Observe(float64(size))
-}
-
-// UpdateResourceMetrics updates memory, CPU, and goroutine metrics
-func (pm *PrometheusMetrics) UpdateResourceMetrics() {
-	// This would typically be called periodically to update resource metrics
-	// Implementation would depend on your specific needs
-	pm.goroutinesTotal.Set(float64(runtime.NumGoroutine()))
 }
 
 // AddCustomMetric adds a custom metric

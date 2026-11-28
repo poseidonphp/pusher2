@@ -54,6 +54,7 @@ type ServerConfig struct {
 	IgnoreLoggerMiddleware bool                    `config:"ignore_logger_middleware"`
 	MetricsEnabled         bool                    `config:"metrics_enabled"`
 	MetricsPort            string                  `config:"metrics_port"`
+	MetricsEmfEnabled      bool                    `config:"metrics_emf_enabled"`
 	Applications           []apps.App              `config:"applications"`
 }
 
@@ -89,6 +90,7 @@ func defineFlags(s *settings.Settings) {
 	s.Bool("ignore-logger-middleware", "", false, "Ignore logger middleware")
 	s.Bool("metrics-enabled", "", false, "Enable metrics collection and endpoints")
 	s.Int("metrics-port", "", 6002, "Port on which to run the metrics server")
+	s.Bool("metrics-emf-enabled", "", false, "Write metrics to stdout once a minute in CloudWatch Embedded Metric Format")
 
 	// Single app config
 	s.String("app-id", "", "", "Default app id")

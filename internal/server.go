@@ -60,9 +60,8 @@ func NewServer(ctx context.Context, conf *config.ServerConfig) (*Server, error) 
 
 	// Initialize metrics manager first
 	var metricsManager metrics.MetricsInterface
-	if conf.MetricsEnabled {
-		metricsLabels := make(map[string]string, 0)
-		pm := metrics.NewPrometheusMetricsWithLabels("socketrush", "mac", metricsLabels)
+	if conf.MetricsEnabled || conf.MetricsEmfEnabled {
+		pm := metrics.NewPrometheusMetrics("socketrush", "")
 		s.PrometheusMetrics = pm
 		metricsManager = pm
 	} else {
@@ -188,6 +187,9 @@ func Run(parentCtx context.Context) error {
 	var metricsServer *http.Server
 	if serverConfig.MetricsEnabled && server.MetricsManager != nil {
 		metricsServer = serveMetrics(server, serverConfig)
+	}
+	if server.PrometheusMetrics != nil {
+		startMetricsCollectors(ctx, server, serverConfig)
 	}
 
 	signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
@@ -466,10 +468,49 @@ func attemptGracefulShutdown(webServer *http.Server, metricsServer *http.Server,
 	os.Exit(0)
 }
 
+// natsRTTInterval is how often the NATS round-trip time is measured.
+const natsRTTInterval = 15 * time.Second
+
+// startMetricsCollectors starts the background loops that feed or export
+// metrics. They stop when ctx is cancelled.
+func startMetricsCollectors(ctx context.Context, server *Server, serverConfig *config.ServerConfig) {
+	pm := server.PrometheusMetrics
+
+	if serverConfig.NatsInstance != nil && serverConfig.NatsInstance.Conn != nil {
+		conn := serverConfig.NatsInstance.Conn
+		go func() {
+			ticker := time.NewTicker(natsRTTInterval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					rtt, err := conn.RTT()
+					if err != nil {
+						server.Logger.Warnf("NATS RTT measurement failed: %s", err)
+						continue
+					}
+					pm.ObserveNatsRTT(rtt)
+				}
+			}
+		}()
+	}
+
+	if serverConfig.MetricsEmfEnabled {
+		emitter := metrics.NewEMFEmitter(pm, os.Stdout, "SocketRush", map[string]string{"Environment": serverConfig.Env})
+		go func() {
+			if err := emitter.Run(ctx); err != nil {
+				server.Logger.Errorf("CloudWatch EMF metrics stopped: %s", err)
+			}
+		}()
+	}
+}
+
 func serveMetrics(server *Server, serverConfig *config.ServerConfig) *http.Server {
 	mux := http.NewServeMux()
 	mh := metrics.NewMetricsHandler(server.PrometheusMetrics)
-	mux.Handle("/metrics", mh.TextHandler())
+	mux.Handle("/metrics", mh.PrometheusHandler())
 	addr := fmt.Sprintf("%s:%s", serverConfig.BindAddress, serverConfig.MetricsPort)
 	metricsServer := &http.Server{
 		Addr:    addr,
