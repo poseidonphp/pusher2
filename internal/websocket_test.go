@@ -246,7 +246,7 @@ func TestWebSocketPingPong(t *testing.T) {
 // TestWebSocketControlPingKeepsConnectionAlive verifies that protocol-level
 // ping frames (used by native clients such as PusherSwift instead of
 // pusher:ping) refresh the read deadline, so the connection is not closed
-// with 4400 while the client keeps pinging.
+// with 4201 while the client keeps pinging.
 func TestWebSocketControlPingKeepsConnectionAlive(t *testing.T) {
 	server, cancel := createTestServer(t)
 	server.config.Applications[0].ReadTimeout = 1 * time.Second
@@ -1058,4 +1058,53 @@ func TestConcurrentConnections(t *testing.T) {
 		_, _, err := wsutil.ReadServerData(connections[i])
 		assert.NoError(t, err, "Connection %d should be alive", i)
 	}
+}
+
+// readCloseCode reads frames until the server's close frame and returns its
+// status code.
+func readCloseCode(t *testing.T, conn net.Conn) ws.StatusCode {
+	t.Helper()
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	for {
+		frame, err := ws.ReadFrame(conn)
+		require.NoError(t, err, "no close frame from the server")
+		if frame.Header.OpCode == ws.OpClose {
+			code, _ := ws.ParseCloseFrameData(frame.Payload)
+			return code
+		}
+	}
+}
+
+// TestWebSocketCloseCodesAskClientsToReconnect verifies that a read timeout
+// and a server shutdown close sockets with 42xx codes, which pusher-js
+// answers by reconnecting at once. A 4300+ code would leave it disconnected.
+func TestWebSocketCloseCodesAskClientsToReconnect(t *testing.T) {
+	t.Run("read timeout sends 4201", func(t *testing.T) {
+		server, cancel := createTestServer(t)
+		server.config.Applications[0].ReadTimeout = 1 * time.Second
+		httpServer := createWebSocketServer(t, server)
+		conn, _, _ := createWebSocketConnection(t, httpServer.URL)
+		t.Cleanup(func() {
+			conn.Close()
+			cleanupTestServer(t, server, httpServer, cancel)
+		})
+
+		readMessage(t, conn)
+		// Send nothing: the read deadline passes and the server closes.
+		assert.Equal(t, ws.StatusCode(util.ErrCodePongNotReceived), readCloseCode(t, conn))
+	})
+
+	t.Run("shutdown sends 4200", func(t *testing.T) {
+		server, cancel := createTestServer(t)
+		httpServer := createWebSocketServer(t, server)
+		conn, _, _ := createWebSocketConnection(t, httpServer.URL)
+		t.Cleanup(func() {
+			conn.Close()
+			cleanupTestServer(t, server, httpServer, cancel)
+		})
+
+		readMessage(t, conn)
+		go server.CloseAllLocalSockets()
+		assert.Equal(t, ws.StatusCode(util.ErrCodeGenericReconnect), readCloseCode(t, conn))
+	})
 }
