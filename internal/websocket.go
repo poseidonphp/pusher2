@@ -100,9 +100,11 @@ func (w *WebSocket) Send(msg []byte) {
 	w.resetReadTimeout()
 }
 
-// Close cleanly shuts down the WebSocket connection due to server shutdown
+// Close cleanly shuts down the WebSocket connection due to server shutdown.
+// 4200 tells pusher-js (and the other Pusher clients) to reconnect at once;
+// with several nodes, the load balancer sends it to one still running.
 func (w *WebSocket) Close() {
-	w.closeConnection(util.ErrCodeServerShuttingDown)
+	w.closeConnection(util.ErrCodeGenericReconnect)
 }
 
 // updateChannelMetrics updates channel-related metrics
@@ -579,11 +581,25 @@ func (w *WebSocket) handleReadMessageError(err error) {
 	// 	return
 	// }
 
+	// Every code sent from here must be in 4200-4299, so the client reconnects
+	// at once. pusher-js treats 4000-4099 and 4300+ as "refused" and stays
+	// disconnected for good.
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		// Nothing arrived within the read timeout: the client stopped pinging.
+		w.debugf("Read timeout, closing: %s", err.Error())
+		if w.server.MetricsManager != nil {
+			w.server.MetricsManager.MarkError("websocket_read_timeout", w.app.ID)
+		}
+		w.closeConnection(util.ErrCodePongNotReceived)
+		return
+	}
+
 	w.debugf("Unexpected close error: %s", err.Error())
 	if w.server.MetricsManager != nil {
 		w.server.MetricsManager.MarkError("websocket_abnormal_closure", w.app.ID)
 	}
-	w.closeConnection(util.ErrCodeWebsocketAbnormalClosure)
+	w.closeConnection(util.ErrCodeGenericReconnect)
 }
 
 // handleSubscribeRequest processes a client's channel subscription request.

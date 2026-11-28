@@ -25,8 +25,7 @@ const (
 	ErroCodeInternalServerError       ErrorCode = 4050
 
 	// Error codes 4100-4199 = Try again after 1s
-	ErrCodeOverCapacity       ErrorCode = 4100
-	ErrCodeServerShuttingDown ErrorCode = 4105
+	ErrCodeOverCapacity ErrorCode = 4100
 
 	// Error codes 4200-4299 = Closed by backend; Generic reconnect immediately
 	ErrCodeGenericReconnect      ErrorCode = 4200
@@ -46,8 +45,8 @@ const (
 	ErrCodeClientOnlySupportsPrivatePresence ErrorCode = 4317
 	ErrCodeSubscriptionAccessDenied          ErrorCode = 4318
 
-	ErrCodeWebsocketAbnormalClosure ErrorCode = 4400
-	ErrCodeGoRoutineExited          ErrorCode = 4401
+	// Never close a socket with a code of 4300 or more: pusher-js treats any
+	// such close code as "refused" and does not reconnect.
 )
 
 // @doc https://pusher.com/docs/channels/library_auth_reference/pusher-websockets-protocol#error-codes
@@ -76,16 +75,12 @@ var (
 		ErrCodeClientOnlySupportsPrivatePresence: "Client only supports private and presence channels",
 		ErrCodeSubscriptionAccessDenied:          "Subscription access denied",
 
-		ErrCodeServerShuttingDown: "Server shutting down",
-
-		ErrCodeGoRoutineExited:          "Go routine exited",
-		ErrCodeOverCapacity:             "Over capacity",
-		ErrCodeGenericReconnect:         "Generic reconnect immediately",
-		ErrCodePongNotReceived:          "Pong reply not received: ping was sent to the client, but no reply was received - see ping and pong messages",
-		ErrCodeClosedAfterInactivity:    "Closed after inactivity: Client has been inactive for a long time (currently 24 hours) and client does not support ping. Please upgrade to a newer WebSocket draft or implement version 5 or above of this protocol",
-		ErrCodeCloseExpected:            "Close expected",
-		ErrCodeClientEventRejected:      "Client event rejected due to rate limit",
-		ErrCodeWebsocketAbnormalClosure: "Websocket abnormal closure",
+		ErrCodeOverCapacity:          "Over capacity",
+		ErrCodeGenericReconnect:      "Generic reconnect immediately",
+		ErrCodePongNotReceived:       "Pong reply not received: ping was sent to the client, but no reply was received - see ping and pong messages",
+		ErrCodeClosedAfterInactivity: "Closed after inactivity: Client has been inactive for a long time (currently 24 hours) and client does not support ping. Please upgrade to a newer WebSocket draft or implement version 5 or above of this protocol",
+		ErrCodeCloseExpected:         "Close expected",
+		ErrCodeClientEventRejected:   "Client event rejected due to rate limit",
 	}
 
 	ErrInvalidChannel = errors.New("invalid channel name")
