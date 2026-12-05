@@ -1047,7 +1047,7 @@ func (w *WebSocket) validateClientEvent(channel constants.ChannelName, eventName
 	}
 
 	// Check that the total payload of the message body (in kilobytes) is not too big
-	if (len(msgRaw) / 1024) > w.app.MaxEventPayloadInKb {
+	if len(msgRaw) > w.app.MaxEventPayloadInKb*1024 {
 		w.sendChannelError(channel, util.ErrCodeClientEventRejected, "Payload is too big")
 		return util.NewError(util.ErrCodeClientEventRejected)
 	}
