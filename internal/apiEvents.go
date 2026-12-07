@@ -167,12 +167,21 @@ func BatchEventTrigger(w http.ResponseWriter, r *http.Request, server *Server) {
 		return
 	}
 
+	// Check every event before broadcasting any, so a rejected batch sends
+	// nothing (as Pusher does) and a client that retries it sends no duplicates.
 	for _, apiMsg := range batchEvents.Batch {
-		if err := checkMessageToBroadcast(w, app, apiMsg); err != nil {
-			log.Logger().Infof("Error checking message to broadcast for appId(%s): %s", app.ID, err)
+		if err := validateApiMessage(apiMsg); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			server.MetricsManager.MarkError("api_message_binding_failed", app.ID)
 			return
 		}
-
+		if err := checkMessageToBroadcast(w, app, apiMsg); err != nil {
+			log.Logger().Infof("Error checking message to broadcast for appId(%s): %s", app.ID, err)
+			server.MetricsManager.MarkError("api_message_validation_failed", app.ID)
+			return
+		}
+	}
+	for _, apiMsg := range batchEvents.Batch {
 		broadcastMessage(apiMsg, app, server)
 	}
 	writeEmptyJSON(w)

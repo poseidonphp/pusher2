@@ -635,10 +635,50 @@ func TestBatchEventTrigger(t *testing.T) {
 		assert.NoError(t, err)
 		assert.Contains(t, response["error"], "invalid channel")
 
-		// Check that only the valid event was processed
+		// A rejected batch sends none of its events
 		sendCalls := adapter.GetSendCalls()
-		assert.Len(t, sendCalls, 1)
-		assert.Equal(t, "valid-channel", string(sendCalls[0].Channel))
+		assert.Len(t, sendCalls, 0)
+	})
+
+	t.Run("BatchWithOversizedEvent", func(t *testing.T) {
+		server, adapter, _ := createTestServerForApiEvents()
+		app := createTestAppForApiEvents()
+
+		w := httptest.NewRecorder()
+
+		requestBody := BatchEventForm{
+			Batch: []*payloads.PusherApiMessage{
+				{Name: "first", Data: "ok", Channel: "channel-1"},
+				{Name: "big", Data: string(make([]byte, app.MaxEventPayloadInKb*1024+1)), Channel: "channel-1"},
+				{Name: "last", Data: "ok", Channel: "channel-1"},
+			},
+		}
+		jsonBody, _ := json.Marshal(requestBody)
+
+		req := httptest.NewRequest("POST", "/batch_events", bytes.NewBuffer(jsonBody))
+		req.Header.Set("Content-Type", "application/json")
+		req = withApp(req, app)
+
+		BatchEventTrigger(w, req, server)
+
+		assert.Equal(t, http.StatusRequestEntityTooLarge, w.Code)
+		assert.Len(t, adapter.GetSendCalls(), 0)
+	})
+
+	t.Run("BatchWithNilEvent", func(t *testing.T) {
+		server, adapter, _ := createTestServerForApiEvents()
+		app := createTestAppForApiEvents()
+
+		w := httptest.NewRecorder()
+
+		req := httptest.NewRequest("POST", "/batch_events", bytes.NewBufferString(`{"batch":[{"name":"a","data":"x","channel":"c"},null]}`))
+		req.Header.Set("Content-Type", "application/json")
+		req = withApp(req, app)
+
+		BatchEventTrigger(w, req, server)
+
+		assert.Equal(t, http.StatusBadRequest, w.Code)
+		assert.Len(t, adapter.GetSendCalls(), 0)
 	})
 }
 
