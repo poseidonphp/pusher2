@@ -194,7 +194,6 @@ func createWebSocket(socketID constants.SocketID, conn net.Conn, server *Server,
 		SubscribedChannels: make(map[constants.ChannelName]*Channel),
 		PresenceData:       make(map[constants.ChannelName]*pusherClient.MemberData),
 		connReader:         wsutil.NewReader(conn, ws.StateServerSide),
-		connWriter:         wsutil.NewWriter(conn, ws.StateServerSide, ws.OpText),
 	}
 	// Answer pings and closes that arrive between fragments of a message.
 	socket.connReader.OnIntermediate = socket.handleControlFrame
