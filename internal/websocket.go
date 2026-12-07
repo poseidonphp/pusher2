@@ -1,6 +1,7 @@
 package internal
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -33,6 +34,7 @@ type WebSocket struct {
 	closed             atomic.Bool // read from the listener, auth watcher, and senders
 	mutex              sync.Mutex
 	sendMutex          sync.Mutex
+	frameHeader        bytes.Buffer // Send's frame header, reused; guarded by sendMutex
 	server             *Server
 	userID             string
 	userAuthChannel    chan bool
@@ -41,7 +43,6 @@ type WebSocket struct {
 
 	// adding new to support gowab websocket
 	connReader *wsutil.Reader
-	connWriter *wsutil.Writer
 }
 
 type UserSigninPayload struct {
@@ -80,12 +81,19 @@ func (w *WebSocket) Send(msg []byte) {
 
 	_ = w.conn.SetWriteDeadline(time.Now().Add(constants.WriteWait))
 
-	// Write a text frame
-	if _, err := w.connWriter.Write(msg); err != nil {
+	// Write the message as one complete text frame. wsutil.Writer sent a
+	// message bigger than its buffer as an unfinished frame plus an empty
+	// final continuation frame; Roku's WebSocket client rejects that and
+	// closes the connection (1002), so large events never reached Roku TVs.
+	// The header and the message go out together (one writev on a TCP
+	// connection) without copying the message, as gorilla's WriteMessage did.
+	w.frameHeader.Reset()
+	if err := ws.WriteHeader(&w.frameHeader, ws.Header{Fin: true, OpCode: ws.OpText, Length: int64(len(msg))}); err != nil {
 		w.closed.Store(true)
 		return
 	}
-	if err := w.connWriter.Flush(); err != nil {
+	frame := net.Buffers{w.frameHeader.Bytes(), msg}
+	if _, err := frame.WriteTo(w.conn); err != nil {
 		w.closed.Store(true)
 		return
 	}
